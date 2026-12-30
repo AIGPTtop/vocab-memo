@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>VocabMemo Unit Tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 20px; background: #faf8f5; color: #1e293b; }
+    .pass { color: #047857; font-weight: 700; }
+    .fail { color: #b91c1c; font-weight: 700; }
+    li { margin: 6px 0; }
+    #summary { font-size: 18px; font-weight: 800; padding: 12px 16px; border-radius: 10px; background: #fff; border: 1px solid #ede6de; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <h1>VocabMemo 核心逻辑单元测试</h1>
+  <div id="summary">运行中…</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { mergeDatabases, filterAndSortWords } from './js/store.js';
+    import {
+      encryptPayload,
+      decryptPayload,
+      maskSecret,
+      sanitizeForExport,
+      redactSecretsFromText,
+      saveSecrets,
+      lockVault,
+      unlockVault,
+      clearAllSecrets,
+      getSecrets,
+    } from './js/secrets.js';
+    import { computeMistakePriority, diffSpelling, buildChoiceOptions, checkSpelling } from './js/review.js';
+    import { paginateWords } from './js/ui/exportView.js';
+    import { buildDemoWords } from './js/rootsData.js';
+    import { normalizeEndpointUrl, isResponsesEndpoint, extractModelText } from './js/aiLookup.js';
+
+    const results = [];
+    const ul = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+
+    async function test(name, fn) {
+      try {
+        await fn();
+        results.push({ name, ok: true });
+        ul.innerHTML += `<li class="pass">✅ PASS — ${name}</li>`;
+      } catch (err) {
+        results.push({ name, ok: false, err: err?.message || String(err) });
+        ul.innerHTML += `<li class="fail">❌ FAIL — ${name}: ${err?.message || err}</li>`;
+      }
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    // 1. mergeDatabases tests
+    await test('mergeDatabases: unions new words & learnedDates across devices', () => {
+      const local = {
+        words: [{ id: 'w_adapt', word: 'adapt', shortMeaning: 'v. 适应', learnedDates: ['2026-12-01'], updatedAt: '2026-12-01T10:00:00Z', stats: { reviewCount: 1, wrongCount: 0 } }],
+        reviewLogs: [{ id: 'l1', timestamp: '2026-12-01T10:00:00Z' }],
+      };
+      const remote = {
+        words: [
+          { id: 'w_adapt', word: 'adapt', shortMeaning: 'v. 适应；改编', learnedDates: ['2026-12-03'], updatedAt: '2026-12-03T10:00:00Z', stats: { reviewCount: 3, wrongCount: 1, lastReviewedAt: '2026-12-03T09:00:00Z' } },
+          { id: 'w_adopt', word: 'adopt', shortMeaning: 'v. 采纳', learnedDates: ['2026-12-02'], updatedAt: '2026-12-02T10:00:00Z' },
+        ],
+        reviewLogs: [{ id: 'l2', timestamp: '2026-12-02T10:00:00Z' }],
+      };
+      const merged = mergeDatabases(local, remote);
+      assert(merged.words.length === 2, 'Expected 2 words');
+      const adapt = merged.words.find((w) => w.id === 'w_adapt');
+      assert(adapt.shortMeaning === 'v. 适应；改编', 'Newer updatedAt should win');
+      assert(adapt.learnedDates.join(',') === '2026-12-01,2026-12-03', 'learnedDates must union');
+      assert(adapt.stats.reviewCount === 3, 'Higher reviewCount stats should win');
+      assert(merged.reviewLogs.length === 2, 'Logs must union');
+    });
+
+    await test('mergeDatabases: newer tombstone deletion does not resurrect deleted word', () => {
+      const local = {
+        words: [{ id: 'w_old', word: 'old', learnedDates: ['2026-12-01'], updatedAt: '2026-12-01T10:00:00Z', deleted: false }],
+      };
+      const remote = {
+        words: [{ id: 'w_old', word: 'old', learnedDates: ['2026-12-01'], updatedAt: '2026-12-05T10:00:00Z', deleted: true }],
+      };
+      const merged = mergeDatabases(local, remote);
+      assert(merged.words[0].deleted === true, 'Deleted tombstone should win when newer');
+    });
+
+    // 2. secrets.js tests
+    await test('secrets: AES-GCM encrypt/decrypt roundtrip succeeds with right passphrase and fails with wrong', async () => {
+      const payload = { llmApiKey: 'sk-test-secret-1234567890', githubToken: 'ghp_testtoken1234567890abcdef' };
+      const vault = await encryptPayload(payload, 'my-strong-pass');
+      assert(vault.ct && vault.iv && vault.salt, 'Vault missing fields');
+      assert(!JSON.stringify(vault).includes('sk-test-secret'), 'Ciphertext must not leak plaintext');
+      const back = await decryptPayload(vault, 'my-strong-pass');
+      assert(back.llmApiKey === payload.llmApiKey && back.githubToken === payload.githubToken, 'Decrypted mismatch');
+      let failed = false;
+      try {
+        await decryptPayload(vault, 'wrong-pass');
+      } catch {
+        failed = true;
+      }
+      assert(failed, 'Wrong passphrase must throw');
+    });
+
+    await test('secrets: sanitizeForExport strips all credential keys recursively', () => {
+      const dirty = {
+        app: 'VocabMemo',
+        apiKey: 'secret1',
+        nested: { githubToken: 'ghp_abc', Authorization: 'Bearer xyz', word: 'adapt' },
+        words: [{ word: 'hello', llm_api_key: 'bad', secret: 'bad2' }],
+      };
+      const clean = sanitizeForExport(dirty);
+      assert(!('apiKey' in clean), 'apiKey should be stripped');
+      assert(!('githubToken' in clean.nested) && !('Authorization' in clean.nested), 'nested secrets should be stripped');
+      assert(clean.nested.word === 'adapt', 'Safe field should stay');
+      assert(!('secret' in clean.words[0]), 'array object secret should be stripped');
+    });
+
+    await test('secrets: maskSecret & redactSecretsFromText hide sensitive tokens', () => {
+      assert(maskSecret('sk-1234567890abcd') === 'sk-••••abcd', 'Unexpected mask format');
+      const redacted = redactSecretsFromText('Error with Bearer sk-12345678901234567890 and ghp_abcdefghijklmnopqrstuvwxyz');
+      assert(!redacted.includes('sk-12345678901234567890'), 'API key not redacted');
+      assert(!redacted.includes('ghp_abcdefghijklmnopqrstuvwxyz'), 'GH token not redacted');
+    });
+
+    // 3. review.js tests
+    await test('review: computeMistakePriority ranks error-prone word higher', () => {
+      const good = { stats: { reviewCount: 5, correctCount: 5, wrongCount: 0, streak: 5, lastReviewedAt: new Date().toISOString() } };
+      const bad = { stats: { reviewCount: 5, correctCount: 1, wrongCount: 4, streak: 0, lastReviewedAt: new Date().toISOString() } };
+      assert(computeMistakePriority(bad) > computeMistakePriority(good), 'Bad word should have higher priority');
+    });
+
+    await test('review: checkSpelling & diffSpelling detect exact edits', () => {
+      assert(checkSpelling('  Adapt ', 'adapt') === true, 'Case/space insensitive match');
+      assert(checkSpelling('adopt', 'adapt') === false, 'Wrong spelling must fail');
+      const diffs = diffSpelling('adopt', 'adapt');
+      assert(diffs.some((d) => d.status === 'wrong' && d.char === 'a' && d.typed === 'o'), 'Should flag a vs o');
+    });
+
+    await test('review: buildChoiceOptions returns 4 unique options containing correct answer', () => {
+      const demos = buildDemoWords('2026-12-30');
+      const opts = buildChoiceOptions(demos[0], demos);
+      assert(opts.length === 4, 'Must have 4 options');
+      assert(opts.filter((o) => o.isCorrect).length === 1, 'Must have exactly 1 correct answer');
+      const uniqueText = new Set(opts.map((o) => o.zh));
+      assert(uniqueText.size === 4, 'All 4 options must be unique');
+    });
+
+    // 4. Export filtering & pagination tests
+    await test('export: filterAndSortWords & paginateWords preserve exact counts', () => {
+      const demos = buildDemoWords('2026-12-30');
+      const todayOnly = filterAndSortWords(demos, { dateMode: 'single', singleDate: '2026-12-30' });
+      assert(todayOnly.length === 6, `Expected 6 words for today, got ${todayOnly.length}`);
+      const capped = filterAndSortWords(demos, { limit: 4 });
+      assert(capped.length === 4, 'Limit 4 failed');
+      const pages = paginateWords(demos, 4);
+      assert(pages.length === 3 && pages[0].length === 4 && pages[1].length === 4 && pages[2].length === 2, 'Pagination mismatch');
+      const total = pages.reduce((acc, p) => acc + p.length, 0);
+      assert(total === demos.length, 'No words may be dropped');
+    });
+
+    // 5. Relay /v1/responses & URL normalization tests
+    await test('aiLookup: normalizeEndpointUrl fixes duplicate slashes and bare /v1 URLs', () => {
+      assert(
+        normalizeEndpointUrl('https://api.openai.com//v1/responses') === 'https://api.openai.com/v1/responses',
+        'Duplicate slash not fixed',
+      );
+      assert(
+        normalizeEndpointUrl('https://relay.example.com/v1') === 'https://relay.example.com/v1/chat/completions',
+        'Bare /v1 should expand to /v1/chat/completions',
+      );
+      assert(
+        normalizeEndpointUrl('https://relay.example.com/') === 'https://relay.example.com/v1/chat/completions',
+        'Bare origin should expand to /v1/chat/completions',
+      );
+      assert(isResponsesEndpoint('https://relay.example.com/v1/responses') === true, 'Should detect responses endpoint');
+      assert(isResponsesEndpoint('https://relay.example.com/v1/chat/completions') === false, 'Should detect chat endpoint');
+    });
+
+    await test('aiLookup: extractModelText parses both responses and chat payloads', () => {
+      const resp1 = { output_text: '{"word":"adapt"}' };
+      assert(extractModelText(resp1, true) === '{"word":"adapt"}', 'Failed output_text');
+      const resp2 = {
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'OK' }] }],
+      };
+      assert(extractModelText(resp2, true) === 'OK', 'Failed nested output[].content[]');
+      const chat = { choices: [{ message: { content: 'hello' } }] };
+      assert(extractModelText(chat, false) === 'hello', 'Failed chat choices content');
+    });
+
+    await test('secrets: updating githubToken in unlocked encrypted vault reuses derived key without passphrase', async () => {
+      const prevMode = localStorage.getItem('vocab_memo_secret_mode_v1');
+      const prevVault = localStorage.getItem('vocab_memo_vault_v1');
+      const prevLocal = localStorage.getItem('vocab_memo_secrets_local_v1');
+      const prevSession = sessionStorage.getItem('vocab_memo_secrets_session_v1');
+      try {
+        await saveSecrets({ llmApiKey: 'sk-test-vault-11111111' }, { mode: 'encrypted', passphrase: 'pass-word-1234' });
+        // Update githubToken without passing passphrase (like clicking on Tab 2)
+        await saveSecrets({ githubToken: 'ghp_testvault222222222222' }, { mode: 'encrypted' });
+        lockVault();
+        assert(getSecrets().vaultLocked === true, 'Vault should be locked');
+        const unlocked = await unlockVault('pass-word-1234');
+        assert(unlocked.llmApiKey === 'sk-test-vault-11111111', 'llmApiKey must persist');
+        assert(unlocked.githubToken === 'ghp_testvault222222222222', 'githubToken must persist');
+      } finally {
+        clearAllSecrets();
+        if (prevMode !== null) localStorage.setItem('vocab_memo_secret_mode_v1', prevMode);
+        else localStorage.removeItem('vocab_memo_secret_mode_v1');
+        if (prevVault !== null) localStorage.setItem('vocab_memo_vault_v1', prevVault);
+        else localStorage.removeItem('vocab_memo_vault_v1');
+        if (prevLocal !== null) localStorage.setItem('vocab_memo_secrets_local_v1', prevLocal);
+        else localStorage.removeItem('vocab_memo_secrets_local_v1');
+        if (prevSession !== null) sessionStorage.setItem('vocab_memo_secrets_session_v1', prevSession);
+        else sessionStorage.removeItem('vocab_memo_secrets_session_v1');
+      }
+    });
+
+    await test('secrets: setting passphrase BEFORE any keys creates vault and supports subsequent Tab 1/2 saves', async () => {
+      const prevMode = localStorage.getItem('vocab_memo_secret_mode_v1');
+      const prevVault = localStorage.getItem('vocab_memo_vault_v1');
+      const prevLocal = localStorage.getItem('vocab_memo_secrets_local_v1');
+      const prevSession = sessionStorage.getItem('vocab_memo_secrets_session_v1');
+      try {
+        clearAllSecrets();
+        await saveSecrets({}, { mode: 'encrypted', passphrase: 'pass-first-1234' });
+        assert(Boolean(localStorage.getItem('vocab_memo_vault_v1')), 'Vault must be created immediately even with empty keys');
+        // Subsequent Tab 1 & Tab 2 saves without passing passphrase
+        await saveSecrets({ llmApiKey: 'sk-after-vault-99999' }, { mode: 'encrypted' });
+        await saveSecrets({ githubToken: 'ghp_aftervault88888888888' }, { mode: 'encrypted' });
+        lockVault();
+        assert(getSecrets().vaultLocked === true, 'Vault must report locked after lockVault()');
+        const unlocked = await unlockVault('pass-first-1234');
+        assert(unlocked.llmApiKey === 'sk-after-vault-99999', 'llmApiKey must be restored');
+        assert(unlocked.githubToken === 'ghp_aftervault88888888888', 'githubToken must be restored');
+      } finally {
+        clearAllSecrets();
+        if (prevMode !== null) localStorage.setItem('vocab_memo_secret_mode_v1', prevMode);
+        else localStorage.removeItem('vocab_memo_secret_mode_v1');
+        if (prevVault !== null) localStorage.setItem('vocab_memo_vault_v1', prevVault);
+        else localStorage.removeItem('vocab_memo_vault_v1');
+        if (prevLocal !== null) localStorage.setItem('vocab_memo_secrets_local_v1', prevLocal);
+        else localStorage.removeItem('vocab_memo_secrets_local_v1');
+        if (prevSession !== null) sessionStorage.setItem('vocab_memo_secrets_session_v1', prevSession);
+        else sessionStorage.removeItem('vocab_memo_secrets_session_v1');
+      }
+    });
+
+    const passCount = results.filter((r) => r.ok).length;
+    const allOk = passCount === results.length;
+    summaryEl.textContent = allOk
+      ? `🎉 全部测试通过：${passCount} / ${results.length}`
+      : `⚠️ 测试完成：通过 ${passCount} / ${results.length}，失败 ${results.length - passCount}`;
+    summaryEl.style.color = allOk ? '#047857' : '#b91c1c';
+    window.__TEST_RESULT__ = { passCount, total: results.length, allOk, results };
+  </script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+/* Shared A4 Sheet Preview & Print Styles — Faithful to uploaded reference template */
+
+#print-root {
+  display: none;
+}
+
+.a4-sheet {
+  width: 100%;
+  background: #ffffff;
+  color: #1f1f1f;
+  padding: 14px 12px 10px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.sheet-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.sheet-title-wrap {
+  min-width: 0;
+}
+
+.sheet-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: #111827;
+  letter-spacing: 0.01em;
+}
+
+.sheet-date-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.sheet-date-line .line-blank {
+  display: inline-block;
+  min-width: 104px;
+  border-bottom: 1px solid #9ca3af;
+  padding: 0 4px 1px;
+  font-size: 11px;
+  color: #374151;
+}
+
+.sheet-tip-box {
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  padding: 5px 10px;
+  text-align: right;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+/* Two-panel Dual Dictation Layout (A4 默写 — single table guarantees synced row heights) */
+.sheet-dual-wrap {
+  width: 100%;
+  border: 1px solid #f0d7c3;
+}
+
+.sheet-table.dual-table .col-idx {
+  width: 24px;
+}
+
+.sheet-table.dual-table .col-word {
+  width: 16%;
+}
+
+.sheet-table.dual-table .col-meaning {
+  width: auto;
+}
+
+.sheet-table.dual-table .col-check {
+  width: 28px;
+}
+
+.sheet-table .fold-seam {
+  border-right: 1.5px dashed #b59a89 !important;
+}
+
+/* Tables */
+.sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11.5px;
+}
+
+.sheet-table thead th {
+  background: #ee9a66;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11.5px;
+  padding: 5px 6px;
+  text-align: left;
+  border-right: 1px solid #f4b78e;
+}
+
+.sheet-table thead th:last-child {
+  border-right: none;
+}
+
+.sheet-table tbody tr.row-even td {
+  background: #ffffff;
+}
+
+.sheet-table tbody tr.row-odd td {
+  background: #fdefe5;
+}
+
+.sheet-table tbody td {
+  padding: 7px 6px;
+  height: 36px;
+  vertical-align: middle;
+  border-right: 1px solid #f3dfd0;
+  border-bottom: 1px solid #f3dfd0;
+  word-break: break-word;
+}
+
+.sheet-table tbody td:last-child {
+  border-right: none;
+}
+
+.col-idx {
+  width: 24px;
+  text-align: center !important;
+  color: #7c695a;
+  font-style: italic;
+  font-size: 10.5px;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
+}
+
+.col-word {
+  width: 34%;
+  font-weight: 700;
+  font-size: 12px;
+  color: #111827;
+}
+
+.col-meaning {
+  width: auto;
+  font-size: 11px;
+  line-height: 1.32;
+  color: #262626;
+  white-space: pre-line;
+}
+
+.col-check {
+  width: 28px;
+  text-align: center !important;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
+}
+
+/* Single-column Zh/En table proportions */
+.sheet-single-wrap {
+  border: 1px solid #f0d7c3;
+}
+
+.sheet-table.single thead th {
+  font-size: 12.5px;
+  padding: 7px 10px;
+}
+
+.sheet-table.single tbody td {
+  padding: 8px 10px;
+  height: 38px;
+}
+
+.sheet-table.single .col-idx {
+  width: 38px;
+  font-size: 12px;
+}
+
+.sheet-table.single .col-word {
+  width: 34%;
+  font-size: 14px;
+}
+
+.sheet-table.single .col-meaning {
+  font-size: 12.5px;
+}
+
+.sheet-table.single .col-check {
+  width: 44px;
+}
+
+.sheet-checkbox {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.2px solid #7f7f7f;
+  border-radius: 3px;
+  background: transparent;
+  vertical-align: middle;
+}
+
+.sheet-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 10px;
+  color: #9ca3af;
+}
+
+/* Print Media Rules */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #app-shell {
+    display: none !important;
+  }
+
+  #print-root {
+    display: block !important;
+    width: 100%;
+  }
+
+  .a4-sheet {
+    padding: 2mm 1mm 1mm;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .a4-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .sheet-table thead th {
+    background: #ee9a66 !important;
+    color: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .sheet-table tbody tr.row-odd td {
+    background: #fdefe5 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .sheet-table tbody tr.row-even td {
+    background: #ffffff !important;
+  }
+
+  .sheet-table .fold-seam {
+    border-right: 1.5px dashed #b59a89 !important;
+  }
+}
